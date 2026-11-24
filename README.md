@@ -34,24 +34,29 @@ distancias de 0 a 50 cm; las zonas sin deteccion valida o a mas de 50 cm quedan
 marcadas como invalidas. El mapa esta reflejado horizontalmente respecto a la
 distribucion del sensor. A la derecha aparecen FPS, distancias
 minima/promedio/maxima, objetivos y zonas validas. En la parte inferior se
-muestra en grande y negrita el gesto LEFT, RIGHT, UP, DOWN o PULL; las flechas
-de los gestos direccionales desaparecen al segundo y el texto vuelve a `none`.
-El gesto PULL también vuelve a `none` al segundo. El reconocedor clasifica el
-movimiento tan pronto alcanza el umbral direccional. La lectura
-del ToF, el reconocimiento y el renderizado de pantalla corren en tareas
+muestra en grande y negrita el cuadrante reconocido; la accion desaparece al
+segundo y el texto vuelve a `none`. El mapa superpone una division 3x3. La
+cuadricula gris indica ausencia de objetivo; el contorno blanco marca el
+cuadrante dentro del rango de referencia y el rojo la accion seleccionada.
+Un objetivo fuera del rango se indica con un contorno gris. La
+lectura del ToF, el reconocimiento y el renderizado de pantalla corren en tareas
 separadas para que la transferencia de la LCD no detenga el muestreo. El mapa
-se actualiza cada 4 tramas y tambien se redibuja al detectar un gesto. La
+se actualiza cada 4 tramas y tambien se redibuja al detectar una accion. La
 pantalla muestra durante 1.5 s un patron rojo-azul al arrancar.
-La parte inferior indica LISTO o el gesto detectado, el estado LED ON/OFF, el
+La parte inferior indica LISTO o la accion detectada, el estado LED ON/OFF, el
 color seleccionado y el brillo con una barra.
 
 ## Aro WS2812B
 
-El aro de 24 LED usa SPI21 y la salida MOSI P1.14. Los gestos RIGHT/LEFT
-avanzan o retroceden por la paleta rojo, verde, azul, naranja, cian, magenta y
-blanco. UP/DOWN aumentan o reducen el brillo en 20 unidades, limitado al
-rango 0-255. PULL, al alejar la mano al menos 70 mm manteniendola dentro de
-dos celdas en X/Y, alterna el encendido y apagado del aro. El seguimiento
-abarca 30-300 mm. Tras un gesto espera 600 ms y requiere cuatro tramas estables
-para rearmarse; en PULL, la mano debe volver cerca de la distancia inicial o
-salir del campo. El aro inicia apagado; el brillo inicial al encenderlo es 50.
+El aro de 24 LED usa SPI21 y la salida MOSI P1.14. El control espera una mano
+estable entre 200 y 300 mm (25 cm +/- 5 cm) y luego dispara una accion al
+acercarla al menos 50 mm respecto a esa distancia de referencia. El
+seguimiento del objetivo abarca 30-300 mm. La vision se divide en nueve zonas:
+UP, DOWN, LEFT, RIGHT, CENTER y las cuatro diagonales. RIGHT/LEFT avanzan o
+retroceden por la paleta rojo, verde, azul, naranja, cian, magenta y blanco;
+UP/DOWN aumentan o reducen el brillo en 20 unidades, limitado a 0-255. CENTER
+alterna el encendido y apagado del aro. Las diagonales se reconocen y muestran
+con su direccion propia, pero no cambian los LED en esta version. Tras una
+accion se espera 600 ms y se requieren cuatro tramas estables en el rango de
+referencia para rearmar; tambien se rearma si la mano sale del campo por tres
+tramas. El aro inicia apagado; el brillo inicial al encenderlo es 50.

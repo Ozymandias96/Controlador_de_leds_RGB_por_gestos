@@ -44,6 +44,8 @@ static uint32_t display_frame_count;
 static struct k_mutex results_mutex;
 static struct k_spinlock gesture_display_lock;
 static tof_gesture_event_t displayed_gesture;
+static tof_gesture_event_t live_quadrant;
+static bool live_target_in_range;
 static uint32_t gesture_display_expiry_ms;
 static size_t displayed_color_index;
 static uint8_t displayed_brightness = 50U;
@@ -164,12 +166,10 @@ static int gesture_init(void)
     tof_gesture_default_config(&config);
     config.min_distance_mm = 30U;
     config.max_distance_mm = 300U;
+    config.baseline_min_distance_mm = TOF_GESTURE_BASELINE_MIN_MM;
+    config.baseline_max_distance_mm = TOF_GESTURE_BASELINE_MAX_MM;
+    config.approach_distance_mm = TOF_GESTURE_APPROACH_MM;
     config.min_hand_area = 2U;
-    config.swipe_min_cells_q8 = TOF_GESTURE_Q8_ONE;
-    config.pull_min_delta_mm = 70U;
-    config.pull_max_xy_cells_q8 = 2U * TOF_GESTURE_Q8_ONE;
-    config.tracking_lost_ms = 50U;
-    config.tracking_idle_ms = 200U;
     config.rearm_ms = 600U;
     config.x_direction = -1;
     config.y_direction = 1;
@@ -228,7 +228,7 @@ static int led_apply_gesture(tof_gesture_event_t event)
                          0U :
                          led_brightness - LED_BRIGHTNESS_STEP;
         break;
-    case TOF_GESTURE_PULL:
+    case TOF_GESTURE_CENTER:
         led_enabled = !led_enabled;
         if (led_enabled && led_brightness == 0U) {
             led_brightness = led_last_nonzero_brightness;
@@ -292,6 +292,21 @@ static void publish_gesture(tof_gesture_event_t event)
     k_sem_give(&display_update_sem);
 }
 
+static void publish_tracking_state(tof_gesture_event_t quadrant,
+                                  bool target_in_range)
+{
+    k_spinlock_key_t key = k_spin_lock(&gesture_display_lock);
+    bool changed = live_quadrant != quadrant ||
+                   live_target_in_range != target_in_range;
+    live_quadrant = quadrant;
+    live_target_in_range = target_in_range;
+    k_spin_unlock(&gesture_display_lock, key);
+
+    if (changed) {
+        k_sem_give(&display_update_sem);
+    }
+}
+
 static void tof_convert_frame(tof_gesture_frame_t *frame)
 {
     frame->timestamp_ms = k_uptime_get_32();
@@ -331,6 +346,12 @@ static void tof_gesture_task(void *arg1, void *arg2, void *arg3)
 
         tof_gesture_event_t event =
             tof_gesture_process(&gesture_ctx, &frame, &features);
+        tof_gesture_event_t quadrant =
+            tof_gesture_get_quadrant(&gesture_ctx, &features);
+        bool target_in_range =
+            tof_gesture_in_reference_range(&gesture_ctx, &features);
+        publish_tracking_state(quadrant, target_in_range);
+
         if (event != TOF_GESTURE_NONE) {
             int led_ret = led_apply_gesture(event);
             if (led_ret < 0) {
@@ -338,7 +359,7 @@ static void tof_gesture_task(void *arg1, void *arg2, void *arg3)
                         led_ret);
             }
             publish_gesture(event);
-            LOG_INF("GESTO DETECTADO: %s", tof_gesture_event_name(event));
+            LOG_INF("ACCION DETECTADA: %s", tof_gesture_event_name(event));
         }
     }
 }
@@ -376,12 +397,15 @@ static void tof_display_task(void *arg1, void *arg2, void *arg3)
         size_t color_index = displayed_color_index;
         uint8_t brightness = displayed_brightness;
         bool led_enabled = displayed_led_enabled;
+        tof_gesture_event_t quadrant = live_quadrant;
+        bool target_in_range = live_target_in_range;
         k_spin_unlock(&gesture_display_lock, key);
 
         event = get_displayed_gesture(k_uptime_get_32(), NULL);
         ret = tof_display_update(&render_results, fps_tenths, frame_count,
-                                 event, led_color_names[color_index],
-                                 brightness, led_enabled);
+                                 event, quadrant, target_in_range,
+                                 led_color_names[color_index], brightness,
+                                 led_enabled);
         if (ret != 0) {
             LOG_ERR("No se pudo actualizar la pantalla: %d", ret);
         }

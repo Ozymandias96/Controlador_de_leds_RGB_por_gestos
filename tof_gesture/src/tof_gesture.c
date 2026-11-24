@@ -34,12 +34,9 @@ void tof_gesture_default_config(tof_gesture_config_t *config)
     *config = (tof_gesture_config_t) {
         .min_distance_mm = 30U,
         .max_distance_mm = 300U,
-        .swipe_min_cells_q8 = (uint16_t)(Q8 * 3 / 2),
-        .pull_min_delta_mm = 70U,
-        .pull_max_xy_cells_q8 = (uint16_t)(Q8 * 2),
-        .max_gesture_time_ms = 900U,
-        .tracking_lost_ms = 80U,
-        .tracking_idle_ms = 200U,
+        .baseline_min_distance_mm = TOF_GESTURE_BASELINE_MIN_MM,
+        .baseline_max_distance_mm = TOF_GESTURE_BASELINE_MAX_MM,
+        .approach_distance_mm = TOF_GESTURE_APPROACH_MM,
         .rearm_ms = 600U,
         .min_hand_area = 2U,
         .x_direction = 1,
@@ -64,12 +61,15 @@ int tof_gesture_init(
 
     if (ctx->config.min_distance_mm == 0U ||
         ctx->config.min_distance_mm >= ctx->config.max_distance_mm ||
-        ctx->config.swipe_min_cells_q8 == 0U ||
-        ctx->config.pull_min_delta_mm == 0U ||
-        ctx->config.pull_max_xy_cells_q8 == 0U ||
-        ctx->config.max_gesture_time_ms == 0U ||
-        ctx->config.tracking_lost_ms == 0U ||
-        ctx->config.tracking_idle_ms == 0U ||
+        ctx->config.baseline_min_distance_mm <= ctx->config.min_distance_mm ||
+        ctx->config.baseline_min_distance_mm >=
+            ctx->config.baseline_max_distance_mm ||
+        ctx->config.baseline_max_distance_mm > ctx->config.max_distance_mm ||
+        ctx->config.approach_distance_mm == 0U ||
+        ctx->config.approach_distance_mm >=
+            ctx->config.baseline_min_distance_mm -
+                ctx->config.min_distance_mm ||
+        ctx->config.rearm_ms == 0U ||
         ctx->config.min_hand_area == 0U ||
         ctx->config.min_hand_area > ZONES ||
         ctx->config.x_direction == 0 ||
@@ -183,113 +183,127 @@ static bool find_hand(
     return true;
 }
 
-static void start_tracking(
-    tof_gesture_t *ctx,
-    const tof_hand_features_t *features,
-    uint32_t timestamp)
+static uint8_t coordinate_region(int16_t coordinate_q8)
 {
-    ctx->tracking = true;
-    ctx->track_start_ms = timestamp;
-    ctx->last_detection_ms = timestamp;
-    ctx->last_motion_ms = timestamp;
-
-    ctx->start_x_q8 = features->x_q8;
-    ctx->start_y_q8 = features->y_q8;
-    ctx->last_x_q8 = features->x_q8;
-    ctx->last_y_q8 = features->y_q8;
-    ctx->peak_x_q8 = 0;
-    ctx->peak_y_q8 = 0;
-    ctx->motion_x_q8 = features->x_q8;
-    ctx->motion_y_q8 = features->y_q8;
-    ctx->start_z_mm = features->distance_mm;
-    ctx->max_z_mm = features->distance_mm;
-    ctx->motion_z_mm = features->distance_mm;
+    if (coordinate_q8 < 3 * Q8) {
+        return 0U;
+    }
+    if (coordinate_q8 < 5 * Q8) {
+        return 1U;
+    }
+    return 2U;
 }
 
-static void update_tracking(
-    tof_gesture_t *ctx,
-    const tof_hand_features_t *features,
-    uint32_t timestamp)
+tof_gesture_event_t tof_gesture_get_quadrant(
+    const tof_gesture_t *ctx,
+    const tof_hand_features_t *features)
 {
-    ctx->last_detection_ms = timestamp;
-    ctx->last_x_q8 = features->x_q8;
-    ctx->last_y_q8 = features->y_q8;
-
-    int32_t dx = ((int32_t)features->x_q8 - ctx->start_x_q8) *
-        ctx->config.x_direction;
-    int32_t dy = ((int32_t)features->y_q8 - ctx->start_y_q8) *
-        ctx->config.y_direction;
-
-    if (abs_i32(dx) > abs_i32(ctx->peak_x_q8)) {
-        ctx->peak_x_q8 = (int16_t)dx;
-    }
-    if (abs_i32(dy) > abs_i32(ctx->peak_y_q8)) {
-        ctx->peak_y_q8 = (int16_t)dy;
-    }
-
-    if (features->distance_mm > ctx->max_z_mm) {
-        ctx->max_z_mm = features->distance_mm;
-    }
-
-    if (abs_i32((int32_t)features->x_q8 - ctx->motion_x_q8) >= Q8 / 3 ||
-        abs_i32((int32_t)features->y_q8 - ctx->motion_y_q8) >= Q8 / 3 ||
-        abs_i32((int32_t)features->distance_mm - ctx->motion_z_mm) >= 25) {
-        ctx->last_motion_ms = timestamp;
-        ctx->motion_x_q8 = features->x_q8;
-        ctx->motion_y_q8 = features->y_q8;
-        ctx->motion_z_mm = features->distance_mm;
-    }
-}
-
-static tof_gesture_event_t classify_track(const tof_gesture_t *ctx)
-{
-    uint32_t duration = ctx->last_motion_ms - ctx->track_start_ms;
-    uint32_t peak_x = (uint32_t)abs_i32(ctx->peak_x_q8);
-    uint32_t peak_y = (uint32_t)abs_i32(ctx->peak_y_q8);
-    uint32_t planar_peak = peak_x > peak_y ? peak_x : peak_y;
-    uint16_t pull_mm = ctx->max_z_mm - ctx->start_z_mm;
-
-    if (duration == 0U || duration > ctx->config.max_gesture_time_ms) {
+    if (ctx == NULL || features == NULL || !features->detected) {
         return TOF_GESTURE_NONE;
     }
 
-    if (pull_mm >= ctx->config.pull_min_delta_mm &&
-        planar_peak <= ctx->config.pull_max_xy_cells_q8) {
-        return TOF_GESTURE_PULL;
+    uint8_t column = coordinate_region(features->x_q8);
+    uint8_t row = coordinate_region(features->y_q8);
+
+    if (ctx->config.x_direction < 0) {
+        column = 2U - column;
+    }
+    if (ctx->config.y_direction < 0) {
+        row = 2U - row;
     }
 
-    if (peak_x >= ctx->config.swipe_min_cells_q8 &&
-        peak_x * 2U > peak_y * 3U) {
-        return ctx->peak_x_q8 < 0 ?
-            TOF_GESTURE_LEFT : TOF_GESTURE_RIGHT;
+    switch (row * 3U + column) {
+    case 0U: return TOF_GESTURE_UP_LEFT;
+    case 1U: return TOF_GESTURE_UP;
+    case 2U: return TOF_GESTURE_UP_RIGHT;
+    case 3U: return TOF_GESTURE_LEFT;
+    case 4U: return TOF_GESTURE_CENTER;
+    case 5U: return TOF_GESTURE_RIGHT;
+    case 6U: return TOF_GESTURE_DOWN_LEFT;
+    case 7U: return TOF_GESTURE_DOWN;
+    case 8U: return TOF_GESTURE_DOWN_RIGHT;
+    default: return TOF_GESTURE_NONE;
     }
-
-    if (peak_y >= ctx->config.swipe_min_cells_q8 &&
-        peak_y * 2U > peak_x * 3U) {
-        return ctx->peak_y_q8 < 0 ?
-            TOF_GESTURE_UP : TOF_GESTURE_DOWN;
-    }
-
-    return TOF_GESTURE_NONE;
 }
 
-static tof_gesture_event_t finish_tracking(
-    tof_gesture_t *ctx,
-    uint32_t timestamp)
+static bool distance_in_baseline(const tof_gesture_t *ctx, uint16_t distance)
 {
-    tof_gesture_event_t event = classify_track(ctx);
-    ctx->tracking = false;
+    return distance >= ctx->config.baseline_min_distance_mm &&
+           distance <= ctx->config.baseline_max_distance_mm;
+}
 
-    if (event != TOF_GESTURE_NONE) {
-        ctx->last_event_ms = timestamp;
-        ctx->has_last_event = true;
-        ctx->awaiting_rearm = true;
-        ctx->awaiting_pull_reset = event == TOF_GESTURE_PULL;
-        ctx->rearm_candidate_valid = false;
-        ctx->rearm_stable_frames = 0U;
-        ctx->rearm_lost_frames = 0U;
+bool tof_gesture_in_reference_range(
+    const tof_gesture_t *ctx,
+    const tof_hand_features_t *features)
+{
+    return ctx != NULL && features != NULL && features->detected &&
+           distance_in_baseline(ctx, features->distance_mm);
+}
+
+static void reset_candidate(tof_gesture_t *ctx)
+{
+    ctx->candidate_valid = false;
+    ctx->stable_frames = 0U;
+}
+
+static void reset_approach(tof_gesture_t *ctx)
+{
+    ctx->approach_frames = 0U;
+}
+
+static void update_baseline_candidate(
+    tof_gesture_t *ctx,
+    const tof_hand_features_t *features,
+    tof_gesture_event_t quadrant)
+{
+    if (!ctx->candidate_valid) {
+        ctx->candidate_valid = true;
+        ctx->stable_frames = 1U;
+        ctx->candidate_quadrant = quadrant;
+        ctx->candidate_x_q8 = features->x_q8;
+        ctx->candidate_y_q8 = features->y_q8;
+        ctx->candidate_distance_mm = features->distance_mm;
+        return;
     }
 
+    bool stable = quadrant == ctx->candidate_quadrant &&
+        abs_i32((int32_t)features->x_q8 - ctx->candidate_x_q8) <= Q8 / 2 &&
+        abs_i32((int32_t)features->y_q8 - ctx->candidate_y_q8) <= Q8 / 2 &&
+        abs_i32((int32_t)features->distance_mm -
+                ctx->candidate_distance_mm) <= 15;
+
+    if (!stable) {
+        ctx->stable_frames = 1U;
+        ctx->candidate_quadrant = quadrant;
+        ctx->candidate_x_q8 = features->x_q8;
+        ctx->candidate_y_q8 = features->y_q8;
+        ctx->candidate_distance_mm = features->distance_mm;
+        return;
+    }
+
+    if (ctx->stable_frames < TOF_GESTURE_REARM_STABLE_FRAMES) {
+        ctx->stable_frames++;
+    }
+    ctx->candidate_x_q8 =
+        (int16_t)(((int32_t)ctx->candidate_x_q8 + features->x_q8) / 2);
+    ctx->candidate_y_q8 =
+        (int16_t)(((int32_t)ctx->candidate_y_q8 + features->y_q8) / 2);
+    ctx->candidate_distance_mm =
+        (uint16_t)(((uint32_t)ctx->candidate_distance_mm +
+                    features->distance_mm) / 2U);
+}
+
+static tof_gesture_event_t trigger_action(
+    tof_gesture_t *ctx,
+    tof_gesture_event_t event,
+    uint32_t timestamp)
+{
+    ctx->armed = false;
+    ctx->awaiting_rearm = true;
+    ctx->last_event_ms = timestamp;
+    ctx->lost_frames = 0U;
+    reset_candidate(ctx);
+    reset_approach(ctx);
     return event;
 }
 
@@ -307,101 +321,102 @@ tof_gesture_event_t tof_gesture_process(
         return TOF_GESTURE_NONE;
     }
 
-    bool detected = find_hand(ctx, frame, out);
     uint32_t now = frame->timestamp_ms;
+    bool detected = find_hand(ctx, frame, out);
 
     if (ctx->awaiting_rearm) {
         if (!rearm_delay_elapsed(now, ctx->last_event_ms,
                                  ctx->config.rearm_ms)) {
-            ctx->rearm_candidate_valid = false;
-            ctx->rearm_stable_frames = 0U;
-            ctx->rearm_lost_frames = 0U;
+            reset_candidate(ctx);
+            reset_approach(ctx);
+            ctx->lost_frames = 0U;
             return TOF_GESTURE_NONE;
         }
 
         if (!detected) {
-            ctx->rearm_candidate_valid = false;
-            ctx->rearm_stable_frames = 0U;
-            if (ctx->rearm_lost_frames < TOF_GESTURE_REARM_LOST_FRAMES) {
-                ctx->rearm_lost_frames++;
+            reset_candidate(ctx);
+            reset_approach(ctx);
+            if (ctx->lost_frames < TOF_GESTURE_REARM_LOST_FRAMES) {
+                ctx->lost_frames++;
             }
 
-            if (ctx->rearm_lost_frames >= TOF_GESTURE_REARM_LOST_FRAMES) {
+            if (ctx->lost_frames >= TOF_GESTURE_REARM_LOST_FRAMES) {
                 ctx->awaiting_rearm = false;
-                ctx->awaiting_pull_reset = false;
+                ctx->lost_frames = 0U;
             }
             return TOF_GESTURE_NONE;
         }
 
-        ctx->rearm_lost_frames = 0U;
-        if (ctx->awaiting_pull_reset &&
-            abs_i32((int32_t)out->distance_mm - ctx->start_z_mm) > 25) {
-            ctx->rearm_candidate_valid = false;
-            ctx->rearm_stable_frames = 0U;
+        ctx->lost_frames = 0U;
+        if (!distance_in_baseline(ctx, out->distance_mm)) {
+            reset_candidate(ctx);
+            reset_approach(ctx);
             return TOF_GESTURE_NONE;
         }
 
-        if (!ctx->rearm_candidate_valid) {
-            ctx->rearm_candidate_valid = true;
-            ctx->rearm_stable_frames = 1U;
-            ctx->rearm_x_q8 = out->x_q8;
-            ctx->rearm_y_q8 = out->y_q8;
-            ctx->rearm_distance_mm = out->distance_mm;
-        } else if (abs_i32((int32_t)out->x_q8 - ctx->rearm_x_q8) <= Q8 / 2 &&
-                   abs_i32((int32_t)out->y_q8 - ctx->rearm_y_q8) <= Q8 / 2 &&
-                   abs_i32((int32_t)out->distance_mm -
-                           ctx->rearm_distance_mm) <= 15) {
-            if (ctx->rearm_stable_frames <
-                TOF_GESTURE_REARM_STABLE_FRAMES) {
-                ctx->rearm_stable_frames++;
-            }
-        } else {
-            ctx->rearm_stable_frames = 1U;
-            ctx->rearm_x_q8 = out->x_q8;
-            ctx->rearm_y_q8 = out->y_q8;
-            ctx->rearm_distance_mm = out->distance_mm;
-        }
-
-        if (ctx->rearm_stable_frames >= TOF_GESTURE_REARM_STABLE_FRAMES) {
+        update_baseline_candidate(ctx, out,
+                                  tof_gesture_get_quadrant(ctx, out));
+        if (ctx->stable_frames >= TOF_GESTURE_REARM_STABLE_FRAMES) {
             ctx->awaiting_rearm = false;
-            ctx->awaiting_pull_reset = false;
-            ctx->rearm_candidate_valid = false;
-            ctx->rearm_stable_frames = 0U;
+            ctx->armed = true;
+            ctx->baseline_distance_mm = ctx->candidate_distance_mm;
+            reset_candidate(ctx);
+            reset_approach(ctx);
         }
         return TOF_GESTURE_NONE;
     }
 
-    if (detected) {
-        if (!ctx->tracking) {
-            if (ctx->has_last_event &&
-                !rearm_delay_elapsed(now, ctx->last_event_ms,
-                                     ctx->config.rearm_ms)) {
-                return TOF_GESTURE_NONE;
-            }
-            start_tracking(ctx, out, now);
+    if (!detected) {
+        ctx->armed = false;
+        reset_candidate(ctx);
+        reset_approach(ctx);
+        return TOF_GESTURE_NONE;
+    }
+
+    tof_gesture_event_t quadrant = tof_gesture_get_quadrant(ctx, out);
+    if (!ctx->armed) {
+        if (!distance_in_baseline(ctx, out->distance_mm)) {
+            reset_candidate(ctx);
+            reset_approach(ctx);
             return TOF_GESTURE_NONE;
         }
 
-        update_tracking(ctx, out, now);
-        tof_gesture_event_t event = classify_track(ctx);
-        if (event != TOF_GESTURE_NONE) {
-            return finish_tracking(ctx, now);
-        }
-
-        if ((uint32_t)(now - ctx->last_motion_ms) >=
-            ctx->config.tracking_idle_ms) {
-            return finish_tracking(ctx, now);
+        update_baseline_candidate(ctx, out, quadrant);
+        if (ctx->stable_frames >= TOF_GESTURE_REARM_STABLE_FRAMES) {
+            ctx->armed = true;
+            ctx->baseline_distance_mm = ctx->candidate_distance_mm;
+            reset_candidate(ctx);
+            reset_approach(ctx);
         }
         return TOF_GESTURE_NONE;
     }
 
-    if (!ctx->tracking ||
-        (uint32_t)(now - ctx->last_detection_ms) <
-            ctx->config.tracking_lost_ms) {
-        return TOF_GESTURE_NONE;
+    if (out->distance_mm <= ctx->baseline_distance_mm &&
+        ctx->baseline_distance_mm - out->distance_mm >=
+            ctx->config.approach_distance_mm) {
+        if (ctx->approach_frames == 0U ||
+            ctx->approach_quadrant != quadrant) {
+            ctx->approach_frames = 1U;
+            ctx->approach_quadrant = quadrant;
+        } else if (ctx->approach_frames <
+                   TOF_GESTURE_APPROACH_STABLE_FRAMES) {
+            ctx->approach_frames++;
+        }
+
+        if (ctx->approach_frames >= TOF_GESTURE_APPROACH_STABLE_FRAMES) {
+            return trigger_action(ctx, quadrant, now);
+        }
+    } else {
+        reset_approach(ctx);
     }
 
-    return finish_tracking(ctx, now);
+    if (out->distance_mm > ctx->config.baseline_max_distance_mm) {
+        ctx->armed = false;
+        reset_candidate(ctx);
+        reset_approach(ctx);
+    }
+
+    return TOF_GESTURE_NONE;
 }
 
 const char *tof_gesture_event_name(tof_gesture_event_t event)
@@ -411,7 +426,11 @@ const char *tof_gesture_event_name(tof_gesture_event_t event)
     case TOF_GESTURE_RIGHT: return "RIGHT";
     case TOF_GESTURE_UP:    return "UP";
     case TOF_GESTURE_DOWN:  return "DOWN";
-    case TOF_GESTURE_PULL:  return "PULL";
+    case TOF_GESTURE_UP_LEFT:    return "UP-LEFT";
+    case TOF_GESTURE_UP_RIGHT:   return "UP-RIGHT";
+    case TOF_GESTURE_DOWN_LEFT:  return "DOWN-LEFT";
+    case TOF_GESTURE_DOWN_RIGHT: return "DOWN-RIGHT";
+    case TOF_GESTURE_CENTER:     return "CENTER";
     default:                return "none";
     }
 }

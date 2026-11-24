@@ -143,11 +143,90 @@ static void draw_text_bold(int x, int y, const char *text, uint8_t scale,
     draw_text(x + 1, y, text, scale, color);
 }
 
+static void draw_line(int x0, int y0, int x1, int y1, uint16_t color)
+{
+    int dx = x1 - x0;
+    int sx = dx < 0 ? -1 : 1;
+    int dy = y1 - y0;
+    int sy = dy < 0 ? -1 : 1;
+    dx = dx < 0 ? -dx : dx;
+    dy = dy < 0 ? -dy : dy;
+    int error = dx - dy;
+
+    while (true) {
+        fill_rect(x0, y0, 2, 2, color);
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+
+        int doubled_error = 2 * error;
+        if (doubled_error > -dy) {
+            error -= dy;
+            x0 += sx;
+        }
+        if (doubled_error < dx) {
+            error += dx;
+            y0 += sy;
+        }
+    }
+}
+
+static void draw_diagonal_arrow(int x, int y, tof_gesture_event_t gesture)
+{
+    int tip_x;
+    int tip_y;
+    int tail_x;
+    int tail_y;
+    int wing1_x;
+    int wing1_y;
+    int wing2_x;
+    int wing2_y;
+
+    switch (gesture) {
+    case TOF_GESTURE_UP_LEFT:
+        tip_x = x + 4; tip_y = y + 4;
+        tail_x = x + 28; tail_y = y + 28;
+        wing1_x = x + 14; wing1_y = y + 4;
+        wing2_x = x + 4; wing2_y = y + 14;
+        break;
+    case TOF_GESTURE_UP_RIGHT:
+        tip_x = x + 28; tip_y = y + 4;
+        tail_x = x + 4; tail_y = y + 28;
+        wing1_x = x + 18; wing1_y = y + 4;
+        wing2_x = x + 28; wing2_y = y + 14;
+        break;
+    case TOF_GESTURE_DOWN_LEFT:
+        tip_x = x + 4; tip_y = y + 28;
+        tail_x = x + 28; tail_y = y + 4;
+        wing1_x = x + 14; wing1_y = y + 28;
+        wing2_x = x + 4; wing2_y = y + 18;
+        break;
+    case TOF_GESTURE_DOWN_RIGHT:
+        tip_x = x + 28; tip_y = y + 28;
+        tail_x = x + 4; tail_y = y + 4;
+        wing1_x = x + 18; wing1_y = y + 28;
+        wing2_x = x + 28; wing2_y = y + 18;
+        break;
+    default:
+        return;
+    }
+
+    draw_line(tail_x, tail_y, tip_x, tip_y, COLOR_FOREGROUND);
+    draw_line(tip_x, tip_y, wing1_x, wing1_y, COLOR_FOREGROUND);
+    draw_line(tip_x, tip_y, wing2_x, wing2_y, COLOR_FOREGROUND);
+}
+
 static void draw_gesture_arrow(int x, int y, tof_gesture_event_t gesture)
 {
     const uint16_t color = COLOR_FOREGROUND;
 
     switch (gesture) {
+    case TOF_GESTURE_UP_LEFT:
+    case TOF_GESTURE_UP_RIGHT:
+    case TOF_GESTURE_DOWN_LEFT:
+    case TOF_GESTURE_DOWN_RIGHT:
+        draw_diagonal_arrow(x, y, gesture);
+        break;
     case TOF_GESTURE_LEFT:
         fill_rect(x + 12, y + 14, 24, 6, color);
         for (int i = 0; i < 13; i++) {
@@ -176,11 +255,70 @@ static void draw_gesture_arrow(int x, int y, tof_gesture_event_t gesture)
             fill_rect(x + 29 - i, y + 27 + i, 2, 2, color);
         }
         break;
-    case TOF_GESTURE_PULL:
-        break;
     default:
         break;
     }
+}
+
+static void draw_quadrant_grid(void)
+{
+    const uint16_t color = COLOR_SEPARATOR;
+    const int map_width = 8 * CELL_PITCH - (CELL_PITCH - CELL_SIZE);
+    const int map_height = map_width;
+    const int vertical_1 = GRID_X + 3 * CELL_PITCH - 1;
+    const int vertical_2 = GRID_X + 5 * CELL_PITCH - 1;
+    const int horizontal_1 = GRID_Y + 3 * CELL_PITCH - 1;
+    const int horizontal_2 = GRID_Y + 5 * CELL_PITCH - 1;
+
+    fill_rect(vertical_1, GRID_Y, 1, map_height, color);
+    fill_rect(vertical_2, GRID_Y, 1, map_height, color);
+    fill_rect(GRID_X, horizontal_1, map_width, 1, color);
+    fill_rect(GRID_X, horizontal_2, map_width, 1, color);
+}
+
+static void draw_quadrant_highlight(tof_gesture_event_t quadrant,
+                                    uint16_t color)
+{
+    int row;
+    int column;
+
+    switch (quadrant) {
+    case TOF_GESTURE_UP_LEFT:    row = 0; column = 0; break;
+    case TOF_GESTURE_UP:         row = 0; column = 1; break;
+    case TOF_GESTURE_UP_RIGHT:   row = 0; column = 2; break;
+    case TOF_GESTURE_LEFT:       row = 1; column = 0; break;
+    case TOF_GESTURE_CENTER:     row = 1; column = 1; break;
+    case TOF_GESTURE_RIGHT:      row = 1; column = 2; break;
+    case TOF_GESTURE_DOWN_LEFT:  row = 2; column = 0; break;
+    case TOF_GESTURE_DOWN:       row = 2; column = 1; break;
+    case TOF_GESTURE_DOWN_RIGHT: row = 2; column = 2; break;
+    default:
+        return;
+    }
+
+    static const int x_positions[] = {
+        GRID_X, GRID_X + 3 * CELL_PITCH, GRID_X + 5 * CELL_PITCH
+    };
+    static const int y_positions[] = {
+        GRID_Y, GRID_Y + 3 * CELL_PITCH, GRID_Y + 5 * CELL_PITCH
+    };
+    static const int widths[] = {
+        3 * CELL_PITCH, 2 * CELL_PITCH,
+        3 * CELL_PITCH - (CELL_PITCH - CELL_SIZE)
+    };
+    static const int heights[] = {
+        3 * CELL_PITCH, 2 * CELL_PITCH,
+        3 * CELL_PITCH - (CELL_PITCH - CELL_SIZE)
+    };
+    int x = x_positions[column];
+    int y = y_positions[row];
+    int width = widths[column];
+    int height = heights[row];
+
+    fill_rect(x, y, width, 2, color);
+    fill_rect(x, y + height - 2, width, 2, color);
+    fill_rect(x, y, 2, height, color);
+    fill_rect(x + width - 2, y, 2, height, color);
 }
 
 static uint16_t distance_color(int16_t distance_mm)
@@ -220,6 +358,8 @@ static void draw_ui_band(const VL53L7CX_ResultsData *results,
                          uint32_t fps_tenths,
                          uint32_t frame_count,
                          tof_gesture_event_t gesture,
+                         tof_gesture_event_t live_quadrant,
+                         bool target_in_range,
                          const char *color_name,
                          uint8_t brightness,
                          bool led_enabled,
@@ -276,6 +416,14 @@ static void draw_ui_band(const VL53L7CX_ResultsData *results,
             }
         }
     }
+    draw_quadrant_grid();
+    if (gesture != TOF_GESTURE_NONE) {
+        draw_quadrant_highlight(gesture, 0xF800);
+    } else if (target_in_range) {
+        draw_quadrant_highlight(live_quadrant, COLOR_FOREGROUND);
+    } else if (live_quadrant != TOF_GESTURE_NONE) {
+        draw_quadrant_highlight(live_quadrant, COLOR_SEPARATOR);
+    }
 
     snprintk(text, sizeof(text), "FPS %u.%u",
              fps_tenths / 10U, fps_tenths % 10U);
@@ -301,11 +449,24 @@ static void draw_ui_band(const VL53L7CX_ResultsData *results,
     draw_text(258, 176, text, 1, COLOR_FOREGROUND);
     snprintk(text, sizeof(text), "FRAME %u", frame_count);
     draw_text(258, 198, text, 1, COLOR_FOREGROUND);
-    draw_text(16, 350, gesture == TOF_GESTURE_NONE ? "LISTO" : "GESTO",
+    draw_text(258, 220, "CUADRANTE", 1, COLOR_FOREGROUND);
+    fill_rect(258, 240, 8, 8, COLOR_SEPARATOR);
+    draw_text(270, 241, "SIN DET", 1, COLOR_FOREGROUND);
+    fill_rect(258, 258, 8, 8, COLOR_FOREGROUND);
+    draw_text(270, 259, "EN RANGO", 1, COLOR_FOREGROUND);
+    fill_rect(258, 276, 8, 8, 0xF800);
+    draw_text(270, 277, "SELEC", 1, COLOR_FOREGROUND);
+    fill_rect(258, 294, 8, 8, COLOR_SEPARATOR);
+    draw_text(270, 295, "FUERA R", 1, COLOR_FOREGROUND);
+    draw_text(16, 350, gesture == TOF_GESTURE_NONE ? "LISTO" : "ACCION",
               1, COLOR_FOREGROUND);
     draw_text_bold(16, 366, tof_gesture_event_name(gesture), 2,
                    COLOR_FOREGROUND);
-    draw_gesture_arrow(112, 358, gesture);
+    bool diagonal = gesture == TOF_GESTURE_UP_LEFT ||
+                    gesture == TOF_GESTURE_UP_RIGHT ||
+                    gesture == TOF_GESTURE_DOWN_LEFT ||
+                    gesture == TOF_GESTURE_DOWN_RIGHT;
+    draw_gesture_arrow(diagonal ? 144 : 112, 358, gesture);
     draw_text(180, 350, led_enabled ? "LED ON" : "LED OFF", 1,
               COLOR_FOREGROUND);
     draw_text(180, 370, "COLOR", 1, COLOR_FOREGROUND);
@@ -418,6 +579,8 @@ int tof_display_update(const VL53L7CX_ResultsData *results,
                        uint32_t fps_tenths,
                        uint32_t frame_count,
                        tof_gesture_event_t gesture,
+                       tof_gesture_event_t live_quadrant,
+                       bool target_in_range,
                        const char *color_name,
                        uint8_t brightness,
                        bool led_enabled)
@@ -436,7 +599,8 @@ int tof_display_update(const VL53L7CX_ResultsData *results,
 
     for (int band_y = 0; band_y < DISPLAY_HEIGHT;
          band_y += DISPLAY_BAND_HEIGHT) {
-        draw_ui_band(results, fps_tenths, frame_count, gesture, color_name,
+        draw_ui_band(results, fps_tenths, frame_count, gesture,
+                     live_quadrant, target_in_range, color_name,
                      brightness, led_enabled, band_y);
         descriptor.frame_incomplete = band_y + DISPLAY_BAND_HEIGHT < DISPLAY_HEIGHT;
 

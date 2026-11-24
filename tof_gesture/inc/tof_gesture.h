@@ -9,6 +9,10 @@
 #define TOF_GESTURE_Q8_ONE 256
 #define TOF_GESTURE_REARM_STABLE_FRAMES 4U
 #define TOF_GESTURE_REARM_LOST_FRAMES 3U
+#define TOF_GESTURE_APPROACH_STABLE_FRAMES 2U
+#define TOF_GESTURE_BASELINE_MIN_MM 200U
+#define TOF_GESTURE_BASELINE_MAX_MM 300U
+#define TOF_GESTURE_APPROACH_MM 50U
 
 typedef enum {
     TOF_GESTURE_NONE = 0,
@@ -16,7 +20,11 @@ typedef enum {
     TOF_GESTURE_RIGHT,
     TOF_GESTURE_UP,
     TOF_GESTURE_DOWN,
-    TOF_GESTURE_PULL
+    TOF_GESTURE_UP_LEFT,
+    TOF_GESTURE_UP_RIGHT,
+    TOF_GESTURE_DOWN_LEFT,
+    TOF_GESTURE_DOWN_RIGHT,
+    TOF_GESTURE_CENTER
 } tof_gesture_event_t;
 
 typedef struct {
@@ -28,12 +36,9 @@ typedef struct {
 typedef struct {
     uint16_t min_distance_mm;
     uint16_t max_distance_mm;
-    uint16_t swipe_min_cells_q8;
-    uint16_t pull_min_delta_mm;
-    uint16_t pull_max_xy_cells_q8;
-    uint16_t max_gesture_time_ms;
-    uint16_t tracking_lost_ms;
-    uint16_t tracking_idle_ms;
+    uint16_t baseline_min_distance_mm;
+    uint16_t baseline_max_distance_mm;
+    uint16_t approach_distance_mm;
     uint16_t rearm_ms;
     uint8_t min_hand_area;
     int8_t x_direction;
@@ -52,32 +57,19 @@ typedef struct {
 typedef struct {
     tof_gesture_config_t config;
 
-    bool tracking;
+    bool armed;
     bool awaiting_rearm;
-    bool awaiting_pull_reset;
-    bool rearm_candidate_valid;
-    uint8_t rearm_stable_frames;
-    uint8_t rearm_lost_frames;
-    int16_t rearm_x_q8;
-    int16_t rearm_y_q8;
-    uint16_t rearm_distance_mm;
-    uint32_t track_start_ms;
-    uint32_t last_detection_ms;
-    uint32_t last_motion_ms;
+    bool candidate_valid;
+    uint8_t stable_frames;
+    uint8_t lost_frames;
+    uint8_t approach_frames;
+    tof_gesture_event_t candidate_quadrant;
+    tof_gesture_event_t approach_quadrant;
+    int16_t candidate_x_q8;
+    int16_t candidate_y_q8;
+    uint16_t candidate_distance_mm;
+    uint16_t baseline_distance_mm;
 
-    int16_t start_x_q8;
-    int16_t start_y_q8;
-    int16_t last_x_q8;
-    int16_t last_y_q8;
-    int16_t peak_x_q8;
-    int16_t peak_y_q8;
-    int16_t motion_x_q8;
-    int16_t motion_y_q8;
-    uint16_t start_z_mm;
-    uint16_t max_z_mm;
-    uint16_t motion_z_mm;
-
-    bool has_last_event;
     uint32_t last_event_ms;
 } tof_gesture_t;
 
@@ -91,6 +83,14 @@ tof_gesture_event_t tof_gesture_process(
     tof_gesture_t *ctx,
     const tof_gesture_frame_t *frame,
     tof_hand_features_t *features);
+
+tof_gesture_event_t tof_gesture_get_quadrant(
+    const tof_gesture_t *ctx,
+    const tof_hand_features_t *features);
+
+bool tof_gesture_in_reference_range(
+    const tof_gesture_t *ctx,
+    const tof_hand_features_t *features);
 
 const char *tof_gesture_event_name(tof_gesture_event_t event);
 
