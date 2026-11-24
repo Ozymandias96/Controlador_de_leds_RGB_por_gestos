@@ -1,0 +1,162 @@
+#include <zephyr/dt-bindings/led/led.h>
+#include <zephyr/dt-bindings/pinctrl/nrf-pinctrl.h>
+
+/* Liberar pines de LEDs y botones */
+/ {
+    leds    { status = "disabled"; };
+    buttons { status = "disabled"; };
+};
+
+&uart00 {
+    status = "disabled";
+};
+
+/ {
+    chosen {
+        zephyr,led-strip = &led_ring;
+    };
+};
+
+&pinctrl {
+    ws2812_spi_default: ws2812_spi_default {
+        group1 {
+            psels = <NRF_PSEL_DISCONNECTED(SPIM_SCK)>,
+                    <NRF_PSEL(SPIM_MOSI, 1, 14)>,
+                    <NRF_PSEL_DISCONNECTED(SPIM_MISO)>;
+        };
+    };
+
+    ws2812_spi_sleep: ws2812_spi_sleep {
+        group1 {
+            psels = <NRF_PSEL_DISCONNECTED(SPIM_SCK)>,
+                    <NRF_PSEL(SPIM_MOSI, 1, 14)>,
+                    <NRF_PSEL_DISCONNECTED(SPIM_MISO)>;
+            low-power-enable;
+        };
+    };
+
+    display_spi00_default: display_spi00_default {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK,  2, 6)>,
+                    <NRF_PSEL_DISCONNECTED(SPIM_MISO)>,
+                    <NRF_PSEL(SPIM_MOSI, 2, 8)>;
+            /* SPIM00 a alta velocidad requiere Extra High Drive */
+            nordic,drive-mode = <NRF_DRIVE_E0E1>;
+        };
+    };
+
+    display_spi00_sleep: display_spi00_sleep {
+        group1 {
+            psels = <NRF_PSEL(SPIM_SCK,  2, 6)>,
+                    <NRF_PSEL_DISCONNECTED(SPIM_MISO)>,
+                    <NRF_PSEL(SPIM_MOSI, 2, 8)>;
+            low-power-enable;
+        };
+    };
+
+    i2c22_default: i2c22_default {
+        group1 {
+            psels = <NRF_PSEL(TWIM_SCL, 1, 11)>,
+                    <NRF_PSEL(TWIM_SDA, 1, 12)>;
+        };
+    };
+
+    i2c22_sleep: i2c22_sleep {
+        group1 {
+            psels = <NRF_PSEL(TWIM_SCL, 1, 11)>,
+                    <NRF_PSEL(TWIM_SDA, 1, 12)>;
+            low-power-enable;
+        };
+    };
+};
+
+&i2c22 {
+    status = "okay";
+    clock-frequency = <400000>;
+    pinctrl-0 = <&i2c22_default>;
+    pinctrl-1 = <&i2c22_sleep>;
+    pinctrl-names = "default", "sleep";
+};
+
+/ {
+    tof_lpn: tof-lpn {
+        compatible = "nordic,gpio-pins";
+        gpios = <&gpio1 8 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
+
+    tof_iic_rst: tof-iic-rst {
+        compatible = "nordic,gpio-pins";
+        gpios = <&gpio1 9 GPIO_ACTIVE_HIGH>;
+        status = "okay";
+    };
+};
+
+/* ✅ SPIM00 soporta hasta 32 Mbps */
+&spi00 {
+    status = "okay";
+    cs-gpios = <&gpio2 7 GPIO_ACTIVE_LOW>;
+    pinctrl-0 = <&display_spi00_default>;
+    pinctrl-1 = <&display_spi00_sleep>;
+    pinctrl-names = "default", "sleep";
+};
+
+/ {
+    mipi_dbi_st7796s: mipi_dbi_st7796s {
+        compatible = "zephyr,mipi-dbi-spi";
+        spi-dev = <&spi00>;
+        dc-gpios    = <&gpio2 9 GPIO_ACTIVE_HIGH>;
+        reset-gpios = <&gpio2 10 GPIO_ACTIVE_LOW>;
+        write-only;
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        st7796s: st7796s@0 {
+            compatible = "sitronix,st7796s";
+            reg = <0>;
+            width  = <320>;
+            height = <480>;
+            pgc = [f0 09 0b 06 04 15 2f 54 42 3c 17 14 18 1b];
+            ngc = [e0 09 0b 06 04 03 2b 43 42 3b 16 14 17 1b];
+            madctl = <0x48>;
+            mipi-max-frequency = <32000000>;
+            mipi-mode = "MIPI_DBI_MODE_SPI_4WIRE";
+            status = "okay";
+        };
+    };
+};
+
+&spi21 {
+    status = "okay";
+    pinctrl-0 = <&ws2812_spi_default>;
+    pinctrl-1 = <&ws2812_spi_sleep>;
+    pinctrl-names = "default", "sleep";
+
+    led_ring: ws2812@0 {
+        compatible = "worldsemi,ws2812-spi";
+        reg = <0>;
+        status = "okay";
+        chain-length = <24>;
+        color-mapping = <LED_COLOR_ID_GREEN
+                         LED_COLOR_ID_RED
+                         LED_COLOR_ID_BLUE>;
+        spi-max-frequency = <8000000>;
+        spi-one-frame = <0x7c>;
+        spi-zero-frame = <0x60>;
+        bits-per-symbol = <8>;
+        reset-delay = <80>;
+    };
+};
+
+
+&gpio1 {
+    status = "okay";
+};
+
+&gpio2 {
+    status = "okay";
+};
+
+&gpiote20 {
+    status = "okay";
+};
