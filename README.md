@@ -1,10 +1,6 @@
-Notas importantes:
-*El modulo ToF personalizado del VL53L7CX debe estar conectado con los cables
- mas cortos posibles, en las pruebas se ha encontrado que relantiza mucho la 
- comunicación I2C y puede generan errores en la lectura del sensor. 
- Se recomienda no usar el adaptador de cable creado anteriormente porque resulta 
- ser muy largo y en las pruebas se determino que fue lo que ocasiono algunos 
- problemas de lectura y disminuyo la velocidad de la transferencia de datos.
+# Sistema de control de Leds RGB con gestos usando sensor ToF matricial
+
+![Sistema en funcionamiento](assets/images/FuncionamientoGif.gif)
 
 ## Pantalla ST7796S
 
@@ -46,6 +42,8 @@ pantalla muestra durante 1.5 s un patron rojo-azul al arrancar.
 La parte inferior indica LISTO o la accion detectada, el estado LED ON/OFF, el
 color seleccionado y el brillo con una barra.
 
+![Dispositivo encendido](assets/images/Pantalla.jpeg)
+
 ## Aro WS2812B
 
 El aro de 24 LED usa SPI21 y la salida MOSI P1.14. El control espera una mano
@@ -60,3 +58,15 @@ con su direccion propia, pero no cambian los LED en esta version. Tras una
 accion se espera 600 ms y se requieren cuatro tramas estables en el rango de
 referencia para rearmar; tambien se rearma si la mano sale del campo por tres
 tramas. El aro inicia apagado; el brillo inicial al encenderlo es 50.
+
+![Dispositivo encendido](assets/images/Apagado.jpeg)
+
+![Dispositivo encendido](assets/images/Encendido.jpeg)
+
+Notas importantes:
+*El modulo ToF personalizado del VL53L7CX debe estar conectado con los cables
+ mas cortos posibles, en las pruebas se ha encontrado que relantiza mucho la
+ comunicación I2C y puede generan errores en la lectura del sensor.
+ Se recomienda no usar el adaptador de cable creado anteriormente porque resulta
+ ser muy largo y en las pruebas se determino que fue lo que ocasiono algunos
+ problemas de lectura y disminuyo la velocidad de la transferencia de datos.
